@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>איך מגיעים</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; background: #f4f6f8; color: #1d2733; margin: 0; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px; }
+  form, .route { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px #0002; }
+  label { display: block; font-weight: 600; margin-bottom: 10px; }
+  input, select, button { font: inherit; padding: 8px; border: 1px solid #c5ced8; border-radius: 8px; box-sizing: border-box; }
+  .place input { width: 100%; }
+  .options button { display: block; width: 100%; text-align: right; background: #eef4ff; margin-top: 4px; cursor: pointer; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #go { background: #1f6feb; color: #fff; border: 0; width: 100%; margin-top: 12px; cursor: pointer; }
+  .leg { border-right: 4px solid #1f6feb; padding: 4px 10px; margin-top: 8px; }
+  .leg.walk { border-color: #c5ced8; color: #55636f; }
+  .tag { display: inline-block; font-size: .85em; border-radius: 6px; padding: 1px 8px; }
+  .live, .proven { background: #dcf5e3; color: #14632c; }
+  .planned { background: #eceff2; color: #46525d; }
+  .doubt { background: #ffe9c7; color: #7a4b00; }
+  .note { color: #55636f; font-size: .9em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>איך מגיעים</h1>
+  <form id="form">
+    <label class="place">מאיפה<input id="from" autocomplete="off" required><span class="options"></span></label>
+    <label class="place">לאן<input id="to" autocomplete="off" required><span class="options"></span></label>
+    <div class="row">
+      <select id="mode">
+        <option value="depart">לצאת בשעה</option>
+        <option value="arrive">להגיע עד</option>
+        <option value="last">עד מתי אפשר לצאת</option>
+      </select>
+      <input type="date" id="date" required>
+      <input type="time" id="time">
+    </div>
+    <button id="go">חפש</button>
+    <div class="note">עד 2 החלפות ועד 15 דקות הליכה.</div>
+  </form>
+  <div id="results" aria-live="polite"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+};
+const pad = n => String(n).padStart(2, "0");
+const now = new Date();
+$("date").value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+$("time").value = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+$("mode").onchange = () => $("time").hidden = $("mode").value === "last";
+
+async function api(path, params) {
+  const response = await fetch(`${path}?${new URLSearchParams(params)}`);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+for (const input of [$("from"), $("to")]) {
+  const options = input.nextElementSibling;
+  let timer;
+  input.oninput = () => {
+    delete input.dataset.point;
+    clearTimeout(timer);
+    options.replaceChildren();
+    const q = input.value.trim();
+    if (q.length < 2) return;
+    timer = setTimeout(async () => {
+      try {
+        const { places } = await api("/api/places", { q });
+        if (input.value.trim() !== q) return;
+        options.replaceChildren(...places.map(place => {
+          const button = el("button", `${place.name} · ${place.area}${place.type === "STOP" ? " (תחנה)" : ""}`);
+          button.type = "button";
+          button.onclick = () => {
+            input.value = `${place.name}, ${place.area}`;
+            input.dataset.point = place.point;
+            options.replaceChildren();
+          };
+          return button;
+        }));
+      } catch (error) {
+        options.replaceChildren(el("div", error.message, "note"));
+      }
+    }, 600);
+  };
+}
+
+function routeCard(route) {
+  const card = el("div", "", "route");
+  card.append(el("h3", `${route.date}: צא ב-${route.start}, תגיע ב-${route.end} (${route.minutes} דקות)`));
+  for (const leg of route.legs) {
+    const row = el("div", "", leg.walk ? "leg walk" : "leg");
+    if (leg.walk) {
+      row.append(el("div", `הליכה ${leg.minutes} דקות אל ${leg.to === "END" ? "היעד" : leg.to}`));
+    } else {
+      row.append(
+        el("div", `קו ${leg.line} (${leg.agency}) לכיוון ${leg.headsign}`),
+        el("div", `${leg.start} ${leg.from} ← ${leg.end} ${leg.to}`),
+        el("span", leg.statusText, `tag ${leg.status}`));
+    }
+    card.append(row);
+  }
+  return card;
+}
+
+$("form").onsubmit = async event => {
+  event.preventDefault();
+  const from = $("from").dataset.point, to = $("to").dataset.point;
+  const results = $("results");
+  if (!from || !to) {
+    results.replaceChildren(el("p", "בחר מוצא ויעד מתוך הרשימה שמופיעה מתחת לשדה."));
+    return;
+  }
+  $("go").disabled = true;
+  results.replaceChildren(el("p", "מחפש ובודק אם הקווים באמת יוצאים..."));
+  try {
+    const data = await api("/api/search", { from, to, mode: $("mode").value, date: $("date").value, time: $("time").value });
+    const cards = data.routes.map(routeCard);
+    if (!cards.length) cards.push(el("p", "לא נמצא מסלול בגבולות האלה. זה לא אומר בוודאות שאין דרך."));
+    if (data.friday) cards.unshift(el("p", "יום שישי: בדוק את שעת כניסת השבת. התוכנה עדיין לא מחשבת אותה."));
+    cards.push(el("p", `נבדק ב-${data.checkedAt}. זמן ביטחון בהחלפה: ${data.buffer} דקות. מסלולים: Transitous (מקורות: transitous.org/sources, © OpenStreetMap). היסטוריה: Open Bus.`, "note"));
+    results.replaceChildren(...cards);
+  } catch (error) {
+    results.replaceChildren(el("p", error.message));
+  } finally {
+    $("go").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
