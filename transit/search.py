@@ -6,6 +6,7 @@ from . import openbus, transitous
 
 MAX_TRANSFERS = 2
 MAX_WALK_SECONDS = 15 * 60  # walking in the whole route, together
+LONGER_WALK_SECONDS = 30 * 60  # offered separately, and said so
 BUFFER_MINUTES = 5
 SAFE_BUFFER_MINUTES = 10  # last bus of the day, or Friday
 
@@ -45,12 +46,14 @@ def is_walk(leg):
     return leg["mode"] == "WALK"
 
 
-def fits_limits(itinerary, buffer):
+def fits_limits(itinerary, buffer, max_walk=MAX_WALK_SECONDS):
     legs = itinerary["legs"]
     rides = [leg for leg in legs if not is_walk(leg)]
     if not rides or any(leg.get("cancelled") for leg in rides):
         return False
-    if sum(leg["duration"] for leg in legs if is_walk(leg)) > MAX_WALK_SECONDS:
+    walks = [leg["duration"] for leg in legs if is_walk(leg)]
+    # No single walk is ever longer than the limit.
+    if sum(walks) > max_walk or any(w > MAX_WALK_SECONDS for w in walks):
         return False
     changes = 0
     previous, walking = None, 0
@@ -92,11 +95,13 @@ def present(itinerary, histories):
             item["line"] = leg.get("routeShortName") or ""
             item["agency"] = leg.get("agencyName") or ""
             item["headsign"] = leg.get("headsign") or ""
+            item["tripId"] = leg.get("tripId")
             item["status"], item["statusText"] = label(leg, histories.get(leg.get("tripId")))
         legs.append(item)
     start, end = local(itinerary["startTime"]), local(itinerary["endTime"])
     return {
         "date": start.strftime("%d/%m"),
+        "walkMinutes": round(sum(l["duration"] for l in itinerary["legs"] if is_walk(l)) / 60),
         "start": start.strftime("%H:%M"),
         "end": end.strftime("%H:%M"),
         "minutes": round((end - start).total_seconds() / 60),
@@ -104,22 +109,37 @@ def present(itinerary, histories):
     }
 
 
+def better(one, other, mode):
+    """Does `one` get there sooner (depart), or let you leave later?"""
+    if mode == "depart":
+        return local(one["endTime"]) < local(other["endTime"])
+    return local(one["startTime"]) > local(other["startTime"])
+
+
 def search(origin, destination, mode, day, clock, plan=transitous.plan, check=openbus.history):
     query, buffer = build_query(origin, destination, mode, day, clock)
-    found = [i for i in plan(query) if fits_limits(i, buffer)]
+    everything = plan(query)
     if mode == "depart":
         # Fastest = earliest arrival, then the shorter ride.
-        found.sort(key=lambda i: (local(i["endTime"]), i["duration"]))
+        everything.sort(key=lambda i: (local(i["endTime"]), i["duration"]))
     else:
-        found.sort(key=lambda i: local(i["startTime"]), reverse=True)
-    found = found[:5]
+        everything.sort(key=lambda i: local(i["startTime"]), reverse=True)
+    found = [i for i in everything if fits_limits(i, buffer)][:5]
+    # Never hide a clearly better way just because of a few more minutes on foot.
+    longer = [
+        i for i in everything
+        if fits_limits(i, buffer, LONGER_WALK_SECONDS) and not fits_limits(i, buffer)
+        and (not found or better(i, found[0], mode))
+    ][:3]
 
-    trips = {leg["tripId"] for i in found for leg in i["legs"] if not is_walk(leg) and leg.get("tripId")}
+    trips = {leg["tripId"] for i in found + longer for leg in i["legs"]
+             if not is_walk(leg) and leg.get("tripId")}
     with ThreadPoolExecutor(max_workers=4) as pool:
         histories = dict(zip(trips, pool.map(check, trips)))
 
     return {
         "routes": [present(i, histories) for i in found],
+        "longerWalk": [present(i, histories) for i in longer],
         "buffer": buffer,
         "checkedAt": datetime.now().strftime("%d/%m %H:%M"),
         "friday": datetime.fromisoformat(day).weekday() == FRIDAY,

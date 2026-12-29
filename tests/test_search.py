@@ -1,5 +1,6 @@
 """Offline tests. The routes here are made up and are never shown by the program."""
 import unittest
+from unittest.mock import patch
 
 from transit import openbus, search
 
@@ -63,6 +64,11 @@ class Verification(unittest.TestCase):
         real = [{"gtfs_route__date": "d1", "first_vehicle_location_id": 1}] * 2
         self.assertEqual(openbus.summarize(planned, real), {"ran": 1, "planned": 2})
 
+    def test_train_is_not_reported_as_never_running(self):
+        rows = [{"gtfs_route__route_type": "2", "gtfs_route__date": "d1"}]
+        with patch.object(openbus, "_get", return_value=rows):
+            self.assertIsNone(openbus.history("x_il-Israel-MOT_1_010126"))
+
     def test_unverified_ride_is_never_called_proven(self):
         self.assertEqual(search.label({}, None)[0], "planned")
         self.assertEqual(search.label({}, {"ran": 1, "planned": 10})[0], "doubt")
@@ -70,6 +76,15 @@ class Verification(unittest.TestCase):
 
 
 class Ordering(unittest.TestCase):
+    def test_better_route_with_more_walking_is_shown_apart(self):
+        near = trip(bus(at("12:00"), at("12:30")))
+        far = trip(walk(at("09:00"), at("09:08"), 8), bus(at("09:08"), at("09:30")),
+                   walk(at("09:30"), at("09:39"), 9))
+        result = search.search("a", "b", "depart", "2026-12-30", "09:00",
+                               plan=lambda q: [near, far], check=lambda t: None)
+        self.assertEqual([r["start"] for r in result["routes"]], ["12:00"])
+        self.assertEqual([r["walkMinutes"] for r in result["longerWalk"]], [17])
+
     def test_last_mode_puts_latest_departure_first(self):
         routes = [trip(bus(at("20:00"), at("20:30"))), trip(bus(at("22:00"), at("22:30")))]
         result = search.search("a", "b", "last", "2026-12-30", "", plan=lambda q: routes,

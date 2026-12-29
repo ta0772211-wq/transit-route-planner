@@ -94,18 +94,33 @@ for (const input of [$("from"), $("to")]) {
   };
 }
 
+const checks = new Map();
+async function verify(tag, trip) {
+  tag.textContent = "בודק אם הקו באמת יוצא...";
+  if (!checks.has(trip)) checks.set(trip, api("/api/history", { trip }));
+  try {
+    const { status, statusText } = await checks.get(trip);
+    tag.textContent = statusText;
+    tag.className = `tag ${status}`;
+  } catch {
+    checks.delete(trip);
+    tag.textContent = "לא אומת (הבדיקה נכשלה)";
+  }
+}
+
 function routeCard(route) {
   const card = el("div", "", "route");
-  card.append(el("h3", `${route.date}: צא ב-${route.start}, תגיע ב-${route.end} (${route.minutes} דקות)`));
+  card.append(el("h3", `${route.date}: צא ב-${route.start}, תגיע ב-${route.end} (${route.minutes} דקות, מהן ${route.walkMinutes} בהליכה)`));
   for (const leg of route.legs) {
     const row = el("div", "", leg.walk ? "leg walk" : "leg");
     if (leg.walk) {
       row.append(el("div", `הליכה ${leg.minutes} דקות אל ${leg.to === "END" ? "היעד" : leg.to}`));
     } else {
       row.append(
-        el("div", `קו ${leg.line} (${leg.agency}) לכיוון ${leg.headsign}`),
+        el("div", leg.line ? `קו ${leg.line} (${leg.agency}) לכיוון ${leg.headsign}` : `${leg.agency}, רכבת ${leg.headsign}`),
         el("div", `${leg.start} ${leg.from} ← ${leg.end} ${leg.to}`),
         el("span", leg.statusText, `tag ${leg.status}`));
+      if (leg.status !== "live" && leg.tripId) verify(row.lastChild, leg.tripId);
     }
     card.append(row);
   }
@@ -121,11 +136,15 @@ $("form").onsubmit = async event => {
     return;
   }
   $("go").disabled = true;
-  results.replaceChildren(el("p", "מחפש ובודק אם הקווים באמת יוצאים..."));
+  results.replaceChildren(el("p", "מחפש..."));
   try {
     const data = await api("/api/search", { from, to, mode: $("mode").value, date: $("date").value, time: $("time").value });
     const cards = data.routes.map(routeCard);
-    if (!cards.length) cards.push(el("p", "לא נמצא מסלול בגבולות האלה. זה לא אומר בוודאות שאין דרך."));
+    if (!cards.length) cards.push(el("p", "לא נמצא מסלול עם עד 15 דקות הליכה. זה לא אומר בוודאות שאין דרך."));
+    if (data.longerWalk.length) {
+      cards.push(el("h2", "עם יותר מ-15 דקות הליכה בסך הכול"), ...data.longerWalk.map(routeCard));
+    }
+    if ($("mode").value === "last") cards.unshift(el("p", "היציאות המאוחרות ביותר שמגיעות ליעד עד 03:00 בלילה.", "note"));
     if (data.friday) cards.unshift(el("p", "יום שישי: בדוק את שעת כניסת השבת. התוכנה עדיין לא מחשבת אותה."));
     cards.push(el("p", `נבדק ב-${data.checkedAt}. זמן ביטחון בהחלפה: ${data.buffer} דקות. מסלולים: Transitous (מקורות: transitous.org/sources, © OpenStreetMap). היסטוריה: Open Bus.`, "note"));
     results.replaceChildren(...cards);

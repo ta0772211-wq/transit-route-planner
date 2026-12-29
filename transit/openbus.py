@@ -42,7 +42,8 @@ def history(trip_id, today=None):
     period = {"gtfs_route__date_from": str(first), "gtfs_route__date_to": str(last), "limit": 100}
     try:
         planned = _get("/gtfs_rides/list", {"journey_ref_prefix": prefix, **period})
-        if not planned:
+        # Only buses report their location here. A train would look as if it never ran.
+        if not planned or any(r.get("gtfs_route__route_type") != "3" for r in planned):
             return None
         # Narrowing by line and time makes this query many times faster.
         real = _get("/siri_rides/list", {

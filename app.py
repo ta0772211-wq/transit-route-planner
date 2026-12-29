@@ -7,7 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from transit import search, transitous
+from transit import openbus, search, transitous
 
 PORT = 8765
 PAGE = Path(__file__).resolve().parent / "web" / "index.html"
@@ -28,7 +28,11 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/search":
                 return self.reply(200, search.search(
                     query["from"], query["to"], query["mode"], query["date"],
-                    query.get("time") or datetime.now().strftime("%H:%M")))
+                    query.get("time") or datetime.now().strftime("%H:%M"),
+                    check=lambda trip: None))
+            if url.path == "/api/history":
+                status, text = search.label({}, openbus.history(query["trip"]))
+                return self.reply(200, {"status": status, "statusText": text})
             return self.reply(404, {"error": "not found"})
         except transitous.ServiceError as error:
             return self.reply(502, {"error": str(error)})
