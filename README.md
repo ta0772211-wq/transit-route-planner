@@ -14,6 +14,12 @@ A non-commercial public transport route planner for Israel.
 
 אם אתם מפרסמים גרסה משלכם, החליפו את `contact` בקובץ `config.json` בכתובת שלכם.
 
+## מה יש
+
+- חיפוש מסלול, כולל "עד מתי אפשר לצאת". כפתור "המיקום שלי" למוצא.
+- נסיעות קבועות לפי ימים, עם התראות ב-Windows כל עוד התוכנה פתוחה.
+- הנסיעות הקבועות נשמרות רק במחשב (`data.json`, לא עולה ל-GitHub).
+
 ## מקורות המידע
 
 - מסלולים: [Transitous](https://transitous.org) ([מקורות ורישיונות](https://transitous.org/sources/)), כולל נתוני משרד התחבורה.

@@ -28,6 +28,8 @@
   <h1>איך מגיעים</h1>
   <form id="form">
     <label class="place">מאיפה<input id="from" autocomplete="off" required><span class="options"></span></label>
+    <button type="button" id="here">📍 המיקום שלי</button>
+    <div id="hereNote" class="note" role="status">בלחיצה, המיקום נשלח לשירות המסלולים כנקודת המוצא.</div>
     <label class="place">לאן<input id="to" autocomplete="off" required><span class="options"></span></label>
     <div class="row">
       <select id="mode">
@@ -42,6 +44,20 @@
     <div class="note">עד 2 החלפות ועד 15 דקות הליכה.</div>
   </form>
   <div id="results" aria-live="polite"></div>
+  <form id="save">
+    <h2>נסיעות קבועות והתראות</h2>
+    <div class="note">בחר למעלה מוצא ויעד, ואז שמור אותם כאן.</div>
+    <label>שם<input id="name" maxlength="60" placeholder="למשל: כולל" required></label>
+    <div id="days" class="row"></div>
+    <div class="row">
+      <label>להגיע עד<input type="time" id="arrive" required></label>
+      <label>להתריע כמה דקות לפני<input type="number" id="lead" value="20" min="1" max="120" required></label>
+    </div>
+    <button>שמור</button>
+    <button type="button" id="test">בדיקת התראה</button>
+    <div id="saveError" class="note" role="alert"></div>
+    <div id="trips"></div>
+  </form>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -108,6 +124,29 @@ async function verify(tag, trip) {
   }
 }
 
+$("here").onclick = () => {
+  const note = $("hereNote"), input = $("from");
+  if (!navigator.geolocation) {
+    note.textContent = "הדפדפן הזה לא תומך במיקום.";
+    return;
+  }
+  note.textContent = "מאתר...";
+  navigator.geolocation.getCurrentPosition(position => {
+    const { latitude, longitude, accuracy } = position.coords;
+    input.value = "המיקום שלי";
+    input.dataset.point = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
+    input.nextElementSibling.replaceChildren();
+    // A computer often has no GPS and can be far off.
+    note.textContent = accuracy > 300
+      ? `המיקום לא מדויק (סטייה של עד ${Math.round(accuracy)} מטר). עדיף לבחור תחנה או כתובת.`
+      : `המיקום נקלט (דיוק של כ-${Math.round(accuracy)} מטר).`;
+  }, error => {
+    note.textContent = error.code === 1
+      ? "לא ניתנה הרשאה למיקום. אפשר לאשר בהגדרות הדפדפן."
+      : "לא הצלחתי לאתר מיקום. בדוק שהמיקום מופעל בהגדרות Windows.";
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+};
+
 function routeCard(route) {
   const card = el("div", "", "route");
   card.append(el("h3", `${route.date}: צא ב-${route.start}, תגיע ב-${route.end} (${route.minutes} דקות, מהן ${route.walkMinutes} בהליכה)`));
@@ -154,6 +193,55 @@ $("form").onsubmit = async event => {
     $("go").disabled = false;
   }
 };
+
+const dayNames = [[6, "א"], [0, "ב"], [1, "ג"], [2, "ד"], [3, "ה"], [4, "ו"], [5, "ש"]];
+for (const [value, text] of dayNames) {
+  const box = el("input");
+  box.type = "checkbox";
+  box.value = value;
+  const label = el("label");
+  label.append(box, document.createTextNode(text));
+  $("days").append(label);
+}
+
+async function send(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+function showTrips(trips) {
+  $("trips").replaceChildren(...trips.map(trip => {
+    const days = dayNames.filter(([v]) => trip.days.includes(v)).map(([, t]) => t).join(" ");
+    const row = el("p", `${trip.name}: ימים ${days}, להגיע עד ${trip.arrive} `);
+    const remove = el("button", "מחק");
+    remove.type = "button";
+    remove.onclick = async () => {
+      if (confirm(`למחוק את "${trip.name}"?`)) showTrips((await send("/api/trips/delete", { id: trip.id })).trips);
+    };
+    row.append(remove);
+    return row;
+  }));
+}
+
+$("save").onsubmit = async event => {
+  event.preventDefault();
+  $("saveError").textContent = "";
+  try {
+    const data = await send("/api/trips", {
+      name: $("name").value, from: $("from").dataset.point, to: $("to").dataset.point,
+      days: [...$("days").querySelectorAll("input:checked")].map(box => Number(box.value)),
+      arrive: $("arrive").value, lead: Number($("lead").value)
+    });
+    showTrips(data.trips);
+    $("name").value = "";
+  } catch (error) {
+    $("saveError").textContent = error.message;
+  }
+};
+$("test").onclick = () => send("/api/test-alert", {});
+api("/api/trips", {}).then(data => showTrips(data.trips));
 </script>
 </body>
 </html>
